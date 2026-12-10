@@ -30,6 +30,7 @@ import {
 import { AddCluster } from "./Clusters";
 import { Details, CreatePanel, Note, StatusChip, actionsFor, type Act } from "./Details";
 import { HelmView } from "./Helm";
+import { useKept } from "./keep";
 
 export function dispose() {
   stopAll();
@@ -76,8 +77,8 @@ export function PaneView({ runInTerminal: run }: {
   const [prefs, setPrefs] = useState<Prefs | null>(null);
   const [context, setContext] = useState("");
   const [ns, setNs] = useState("");
-  const [view, setView] = useState<View>({ type: "overview" });
-  const [filter, setFilter] = useState("");
+  const [view, setView] = useKept<View>("view", { type: "overview" });
+  const [filter, setFilter] = useKept("filter", "");
   const [crds, setCrds] = useState<Kind[]>([]);
   const [reload, setReload] = useState(0);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
@@ -207,7 +208,7 @@ function Sidebar({ contexts, context, onContext, namespaces, ns, onNs, view, onV
   const own = contexts.filter((c) => !c.file);
   const added = contexts.filter((c) => c.file);
   const option = (c: Context) => <option key={c.key} value={c.key}>{c.name}</option>;
-  const [folded, setFolded] = useState<Record<string, boolean>>({ "Access control": true });
+  const [folded, setFolded] = useKept<Record<string, boolean>>("folded", { "Access control": true });
   const forwards = useForwards();
   const groups = useMemo(() => {
     const m = new Map<string, Kind[]>();
@@ -331,8 +332,9 @@ function ResourceView({ context, kind, ns, filter, runInTerminal }: {
   const watch = useWatch(context, kind, ns, true);
   const metricsFor = kind.kind === "Pod" || kind.kind === "Node";
   const metrics = useMetrics(context, kind.kind === "Node", metricsFor);
-  const [sort, setSort] = useState<{ col: number; desc: boolean }>({ col: kind.kind === "Event" ? 5 : -1, desc: false });
-  const [panel, setPanel] = useState<Panel>(null);
+  const [sort, setSort] = useKept<{ col: number; desc: boolean }>(`sort:${kind.resource}`, { col: kind.kind === "Event" ? 5 : -1, desc: false });
+  // The open panel, per cluster, kind and namespace (this view is remade when any of them changes).
+  const [panel, setPanel] = useKept<Panel>(`panel:${context}|${kind.resource}|${ns}`, null);
   const [menu, setMenu] = useState<{ x: number; y: number; o: Obj } | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [prompt, setPrompt] = useState<NamePromptState | null>(null);

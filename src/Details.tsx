@@ -12,6 +12,7 @@ import {
   podStatus, selectorText, statusTone, args, type Kind, type Obj,
 } from "./kube";
 import { EditConflict, kubectl, kubectlJson, saveEdit, useLogs, withFile } from "./run";
+import { kept, useKept } from "./keep";
 
 // ---- small pieces ----------------------------------------------------------------------------
 
@@ -120,15 +121,19 @@ export function YamlEditor({ value, onChange, readOnly }: { value: string; onCha
  * object's spec since the edit began. While nothing is edited, the text follows the object.
  */
 function YamlTab({ context, kind, o }: { context: string; kind: Kind; o: Obj }) {
-  // The latest YAML, and the YAML the edit started from: the base the edit is a change of.
+  // The latest YAML, and the YAML the edit started from: the base the edit is a change of. An
+  // edit not yet saved is kept (keep.ts) until it is saved or reverted, so the tab coming back has it.
+  const draftKey = `yaml:${context}|${kind.resource}/${o.metadata.namespace}/${o.metadata.name}`;
+  const draft = kept.get(draftKey) as { base: string; text: string } | undefined;
   const [server, setServer] = useState("");
-  const [base, setBase] = useState("");
-  const [text, setText] = useState("");
+  const [base, setBase] = useState(draft?.base ?? "");
+  const [text, setText] = useState(draft?.text ?? "");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string; conflict?: boolean } | null>(null);
   const dirty = text !== base;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  useEffect(() => { if (dirty) kept.set(draftKey, { base, text }); else kept.delete(draftKey); }, [draftKey, base, text]);
 
   useEffect(() => {
     let alive = true;
@@ -180,19 +185,21 @@ function YamlTab({ context, kind, o }: { context: string; kind: Kind; o: Obj }) 
 
 // ---- logs ------------------------------------------------------------------------------------
 
-function LogsTab({ context, o, initial }: { context: string; o: Obj; initial?: string }) {
+function LogsTab({ context, o, container: chosen, onContainer }: {
+  context: string; o: Obj; container?: string; onContainer: (c: string) => void;
+}) {
   const containers = podContainers(o);
-  const [container, setContainer] = useState(initial ?? containers.find((c) => !c.init)?.name ?? "");
-  const [previous, setPrevious] = useState(false);
-  const [timestamps, setTimestamps] = useState(false);
-  const [wrap, setWrap] = useState(true);
-  const [find, setFind] = useState("");
+  const container = chosen ?? containers.find((c) => !c.init)?.name ?? "";
+  const pod = `${context}|${o.metadata.namespace}/${o.metadata.name}`;
+  const [previous, setPrevious] = useKept(`logs-previous:${pod}`, false);
+  const [timestamps, setTimestamps] = useKept(`logs-timestamps:${pod}`, false);
+  const [wrap, setWrap] = useKept(`logs-wrap:${pod}`, true);
+  const [find, setFind] = useKept(`logs-find:${pod}`, "");
   const { lines, state, clear } = useLogs(context, o.metadata.name, o.metadata.namespace ?? "", container,
     { previous, timestamps, tail: 1000 });
   const box = useRef<HTMLPreElement>(null);
   const stick = useRef(true);
 
-  useEffect(() => { if (initial) setContainer(initial); }, [initial]);
   // Follow the end while it is in view; scrolling up to read stops following until scrolled back down.
   useEffect(() => {
     const el = box.current;
@@ -209,7 +216,7 @@ function LogsTab({ context, o, initial }: { context: string; o: Obj; initial?: s
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-3 py-2">
         {containers.length > 1 && (
-          <Select value={container} onChange={(e) => setContainer(e.target.value)} style={{ width: 160 }}>
+          <Select value={container} onChange={(e) => onContainer(e.target.value)} style={{ width: 160 }}>
             {containers.map((c) => <option key={c.name} value={c.name}>{c.init ? `${c.name} (init)` : c.name}</option>)}
           </Select>
         )}
@@ -507,17 +514,16 @@ export function Details({ context, kind, o, onClose, onAct, logsFor }: {
   logsFor?: { container: string; n: number };
 }) {
   const isPod = kind.kind === "Pod";
-  const [tab, setTab] = useState<Tab>(logsFor && isPod ? "logs" : "overview");
-  const [logContainer, setLogContainer] = useState(logsFor?.container);
-  useEffect(() => { if (logsFor && isPod) { setTab("logs"); setLogContainer(logsFor.container); } }, [logsFor?.n]);
-  // Another object opened in the same panel starts on its overview, unless it was opened for its logs.
-  const key = `${kind.resource}/${o.metadata.namespace}/${o.metadata.name}`;
-  const lastKey = useRef(key);
+  // Kept per object (keep.ts): an object opened starts on its overview, unless it was opened for
+  // its logs, and one shown again is on the tab and container it was left on.
+  const key = `${context}|${kind.resource}/${o.metadata.namespace}/${o.metadata.name}`;
+  const [tab, setTab] = useKept<Tab>(`tab:${key}`, logsFor && isPod ? "logs" : "overview");
+  const [logContainer, setLogContainer] = useKept(`logs-container:${key}`, logsFor?.container);
+  // The Logs request last acted on: a remount hands the same one back, which must not move the tab.
+  const [seen, setSeen] = useKept(`logs-seen:${key}`, logsFor?.n);
   useEffect(() => {
-    if (lastKey.current === key) return;
-    lastKey.current = key;
-    if (!(logsFor && isPod)) setTab("overview");
-  }, [key]);
+    if (logsFor && isPod && logsFor.n !== seen) { setSeen(logsFor.n); setTab("logs"); setLogContainer(logsFor.container); }
+  }, [logsFor?.n]);
 
   const tabs: { value: Tab; label: string }[] = [
     { value: "overview", label: "Overview" },
@@ -548,8 +554,8 @@ export function Details({ context, kind, o, onClose, onAct, logsFor }: {
       {tab === "overview" && <Overview kind={kind} o={o}
         onLogs={(c) => { setLogContainer(c); setTab("logs"); }}
         onShell={(c) => onAct("shell", c)} />}
-      {tab === "yaml" && <YamlTab context={context} kind={kind} o={o} />}
-      {tab === "logs" && isPod && <LogsTab context={context} o={o} initial={logContainer} />}
+      {tab === "yaml" && <YamlTab key={key} context={context} kind={kind} o={o} />}
+      {tab === "logs" && isPod && <LogsTab context={context} o={o} container={logContainer} onContainer={setLogContainer} />}
       {tab === "events" && <EventsTab context={context} o={o} />}
     </div>
   );
@@ -568,7 +574,9 @@ data:
 
 /** A new object from YAML, created with `kubectl apply`. Several, separated by `---`, work too. */
 export function CreatePanel({ context, namespace, onClose }: { context: string; namespace: string; onClose: () => void }) {
-  const [text, setText] = useState(() => TEMPLATE.replace("namespace: default", `namespace: ${namespace || "default"}`));
+  // Kept until applied (keep.ts), so the tab coming back still has it.
+  const draftKey = `create:${context}|${namespace}`;
+  const [text, setText] = useKept(draftKey, () => TEMPLATE.replace("namespace: default", `namespace: ${namespace || "default"}`));
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const create = async () => {
@@ -577,6 +585,7 @@ export function CreatePanel({ context, namespace, onClose }: { context: string; 
     try {
       const out = await withFile(text, (f) => kubectl(args.apply(context, f)));
       setMsg({ ok: true, text: out.trim() || "Applied" });
+      kept.delete(draftKey);
     } catch (e) {
       setMsg({ ok: false, text: String((e as Error).message ?? e) });
     } finally {

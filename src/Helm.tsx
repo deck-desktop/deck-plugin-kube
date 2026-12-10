@@ -6,6 +6,7 @@ import { ConfirmDialog, type ConfirmState, EmptyState, GhostButton, IconButton, 
 import { age, helmArgs, helmTime, type Release, type Revision } from "./kube";
 import { helm, installCommand, installed } from "./run";
 import { Note, StatusChip, YamlEditor } from "./Details";
+import { useKept } from "./keep";
 
 export function HelmView({ context, namespace, filter, runInTerminal }: {
   context: string; namespace: string; filter: string;
@@ -14,7 +15,7 @@ export function HelmView({ context, namespace, filter, runInTerminal }: {
   const [has, setHas] = useState<boolean | null>(null);
   const [releases, setReleases] = useState<Release[] | null>(null);
   const [error, setError] = useState("");
-  const [open, setOpen] = useState<Release | null>(null);
+  const [open, setOpen] = useKept<Release | null>(`helm-open:${context}|${namespace}`, null);
   const [n, setN] = useState(0);
 
   useEffect(() => { installed("helm").then(setHas, () => setHas(false)); }, []);
@@ -96,7 +97,7 @@ export function HelmView({ context, namespace, filter, runInTerminal }: {
 type Tab = "values" | "manifest" | "history";
 
 function ReleasePanel({ context, r, onClose, onChanged }: { context: string; r: Release; onClose: () => void; onChanged: () => void }) {
-  const [tab, setTab] = useState<Tab>("values");
+  const [tab, setTab] = useKept<Tab>(`helm-tab:${context}|${r.namespace}/${r.name}`, "values");
   const [all, setAll] = useState(false);
   const [text, setText] = useState("");
   const [history, setHistory] = useState<Revision[]>([]);
