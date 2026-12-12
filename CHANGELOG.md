@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1 (2026-12-12)
+
+- The view keeps its state when its tab is switched away and back.
+
 ## 1.2.0 (2026-11-01)
 
 - Runs on Linux: installing kubectl or Helm uses their Linux releases, and its agent
