@@ -32,6 +32,9 @@ import { Details, CreatePanel, Note, StatusChip, actionsFor, type Act } from "./
 import { HelmView } from "./Helm";
 import { useKept } from "./keep";
 
+// Its tab on Deck's phone app: the cluster's kinds and objects, with their logs and the common actions (mobile/Mobile.tsx).
+export { Mobile } from "./mobile/Mobile";
+
 export function dispose() {
   stopAll();
 }
